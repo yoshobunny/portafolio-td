@@ -23,6 +23,9 @@
 </div>
 
 <div id="tablero" hidden>
+  <div id="franja" class="franja" role="status" hidden>
+    <div class="ancho"><span><b>Ejemplo con cifras inventadas.</b> <i>Así se verá el tablero con los montos capturados.</i></span><button data-v="jira">Volver a Jira</button></div>
+  </div>
   <header>
     <div class="ancho">
       <div class="cabeza">
@@ -31,6 +34,7 @@
           <p>Gestión de Valor de Negocio, Inversión CAPEX/OPEX y Flex Capacity</p>
         </div>
         <div class="controles">
+          <div id="vista" class="par" role="group" aria-label="Datos que se muestran"><button data-v="jira">Jira</button><button data-v="ejemplo">Ejemplo lleno</button></div>
           <div id="moneda" class="par" role="group" aria-label="Moneda"><button data-m="MXN">MXN</button><button data-m="USD">USD</button></div>
           <button id="guiaBoton"></button>
           <button id="modo" class="icono" aria-label="Cambiar entre modo claro y oscuro"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg></button>
@@ -49,9 +53,14 @@
     </div>
   </header>
 
-  <div id="falta" class="falta"></div>
-
   <main class="ancho">
+    <section aria-label="Calendario operativo trimestral">
+      <div id="trimestres" class="trimestres"></div>
+      <p id="sinQ" class="nota"></p>
+    </section>
+
+    <section id="indicadores" class="indicadores" aria-label="Indicadores"></section>
+
     <section id="guia" class="guia">
       <div>
         <h2>Guía de presentación para Scrum Masters y POs</h2>
@@ -67,15 +76,7 @@
       </ol>
     </section>
 
-    <section>
-      <h2>Calendario operativo trimestral</h2>
-      <div id="trimestres" class="trimestres"></div>
-      <p id="sinQ" class="nota"></p>
-    </section>
-
-    <section id="indicadores" class="indicadores" aria-label="Indicadores"></section>
-
-    <section>
+    <section class="panel">
       <div id="pestanas" class="pestanas"></div>
       <div id="contenido"></div>
     </section>

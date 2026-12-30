@@ -3,7 +3,9 @@ const $ = id => document.getElementById(id);
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 
-let D, s = { fy: null, q: '', l: '', p: '', st: '', txt: '', cur: 'MXN', tab: 1, ver: 25, guia: true };
+/* En teléfono se muestran menos épicas de entrada, para no bajar tanto. */
+const POR = matchMedia('(max-width:560px)').matches ? 6 : 25;
+let D, REAL, s = { fy: null, q: '', l: '', p: '', st: '', txt: '', cur: 'MXN', tab: 1, ver: POR, guia: false };
 
 /* ---------- Entrada ---------- */
 async function descifrar(clave) {
@@ -24,7 +26,7 @@ $('entrada').addEventListener('submit', async ev => {
   $('abrir').disabled = true;
   $('aviso').textContent = '';
   try {
-    D = await descifrar($('clave').value.trim());
+    REAL = await descifrar($('clave').value.trim());
     $('clave').value = '';
     iniciar();
   } catch (e) {
@@ -41,14 +43,15 @@ const FY = (hoy.getMonth() >= 7 ? hoy.getFullYear() + 1 : hoy.getFullYear()) % 1
 const QHOY = Math.floor(((hoy.getMonth() + 5) % 12) / 3) + 1;
 const QS = [['Q1', 'Ago a Oct'], ['Q2', 'Nov a Ene'], ['Q3', 'Feb a Abr'], ['Q4', 'May a Jul']];
 
-/* Suma solo lo capturado. Si nadie ha capturado nada regresa null, que se muestra como Pendiente. */
+/* Suma solo lo capturado. Si nadie ha capturado nada regresa null, que se muestra como N/D. */
 const suma = (l, k) => { const v = l.map(e => e[k]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
 const dinero = (x, d = 2) => {
-  if (x == null) return 'Pendiente';
-  const usd = s.cur === 'USD', v = (usd ? x / D.metas.tipo_cambio : x) / 1e6;
+  const usd = s.cur === 'USD';
+  if (x == null || (usd && !(D.metas.tipo_cambio > 0))) return 'N/D';
+  const v = (usd ? x / D.metas.tipo_cambio : x) / 1e6;
   return '$' + v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) + (usd ? ' MDD' : ' MDP');
 };
-const num = x => x == null ? 'Pendiente' : x.toLocaleString('en-US', { maximumFractionDigits: 0 });
+const num = x => x == null ? 'N/D' : x.toLocaleString('en-US', { maximumFractionDigits: 0 });
 const abierta = e => e.cat !== 'done' && e.cat !== 'cancel';
 const vencida = e => abierta(e) && e.end && e.end < HOY;
 /* Por liberar: lo proyectado de las épicas abiertas, menos lo que ya liberaron. */
@@ -57,18 +60,49 @@ const porLiberar = l => { const v = l.filter(e => e.proy != null); return v.leng
 const momento = i => Math.sign((s.fy - FY) * 4 + (i + 1 - QHOY));
 
 /* ---------- Pantalla ---------- */
-const PEND = '<span class="pend">Pendiente</span>';
-const plata = (x, d) => x == null ? PEND : dinero(x, d);
+const gris = t => t === 'N/D' ? '<span class="gris">N/D</span>' : t;
+const plata = (x, d) => gris(dinero(x, d));
+/* Sirve para quitar el botón del ejemplo cuando Jira ya trae montos. El tablero no cambia de campos: lo que falta dice N/D. */
+const conDinero = l => l.some(e => ['plan', 'eje', 'proy', 'lib'].some(k => e[k] != null));
 const opciones = (l, sel) => l.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(t)}</option>`).join('');
 
+/* ---------- Ejemplo lleno ----------
+   Cifras inventadas para enseñar cómo se ve el tablero con montos. Usa los productos reales.
+   El botón desaparece solo en cuanto Jira trae el primer monto. */
+function ejemplo() {
+  /* plan, ejercido, proyectado, liberado (millones), horas, flex (millones); cuatro épicas por trimestre */
+  const M = [[5, 4.8, 14, 14, 12000, 0], [3, 3, 9, 9, 8000, 0], [2.5, 2.4, 6, 6.5, 5000, 0], [2, 1.9, 5, 5, 4500, 0],
+    [4.5, 4.4, 13, 12.5, 15000, 0], [3.5, 3.4, 10, 10.5, 9000, 0], [4, 1.5, 11, 0, 0, 1], [3, 1, 8, 0, 0, .5],
+    [6, 0, 20, 0, 0, 2.5], [4, 0, 12, 0, 0, 2], [3.5, 0, 11, 0, 0, 1.5], [3, 0, 9, 0, 0, 1],
+    [4.5, 0, 16, 0, 0, 1], [4, 0, 15, 0, 0, 1], [3.5, 0, 12, 0, 0, .5], [3, 0, 10, 0, 0, .5]];
+  const fines = ['-09-30', '-12-11', '-03-26', '-06-25'], P = REAL.productos;
+  const epicas = M.map(([plan, eje, proy, lib, hrs, flex], i) => {
+    const t = Math.floor(i / 4), m = Math.sign(t + 1 - QHOY), p = P[i * 4 % P.length];
+    const cat = m < 0 || (m === 0 && i % 4 < 2) ? 'done' : m === 0 ? 'indeterminate' : 'new', x = v => v * 1e6;
+    const ya = cat === 'done', va = cat === 'indeterminate';
+    return { k: 'EJEMPLO-' + (i + 1), n: 'Épica de ejemplo ' + (i + 1), p: p.p, l: p.l, q: 'Q' + (t + 1), fy: FY, cat,
+      st: ya ? 'Terminada' : va ? 'En curso' : 'Por hacer', end: (1999 + FY + (t > 1 || (va && t) ? 1 : 0)) + (va ? ['-10-31', '-01-31', '-04-30', '-07-31'][t] : fines[t]),
+      tipo: i % 2 ? 'OPEX' : 'CAPEX', fin: m < 0, plan: x(plan), proy: x(proy), eje: ya ? x(eje || plan) : va ? x(eje || plan / 3) : 0,
+      lib: ya ? x(lib || proy) : 0, hrs: ya ? hrs || plan * 2500 : 0, flex: x(flex) };
+  });
+  return { ejemplo: true, act: REAL.act, jira: '', productos: P, sinAcceso: [], epicas, metas: { cumplimiento: 92, admitidos: 10000, tipo_cambio: 18 } };
+}
+
+/* Cambia entre lo que hay en Jira y el ejemplo, sin perder línea, producto ni periodo. */
+function usar(v) {
+  D = v === 'ejemplo' ? ejemplo() : REAL;
+  $('franja').hidden = !D.ejemplo;
+  $('vista').hidden = conDinero(REAL.epicas);
+  document.querySelectorAll('#vista button').forEach(b => b.setAttribute('aria-pressed', (b.dataset.v === 'ejemplo') === !!D.ejemplo));
+  Object.assign(s, { fy: FY, st: '', txt: '', ver: POR });
+  pintar();
+}
+
 function iniciar() {
-  s = { ...s, fy: FY, q: '', l: '', p: '', st: '', txt: '', ver: 25 };
-  $('moneda').hidden = !(D.metas.tipo_cambio > 0);
-  if ($('moneda').hidden) s.cur = 'MXN';
   document.title = 'Portafolio Transformación Digital';
   $('puerta').hidden = true;
   $('tablero').hidden = false;
-  pintar();
+  usar('jira');
 }
 
 function pintarFiltros() {
@@ -84,10 +118,6 @@ function pintarFiltros() {
   $('limpiar').disabled = s.fy === FY && !s.q && !s.l && !s.p;
 }
 
-/* Cuántas épicas de la vista ya tienen cada campo. Las canceladas no cuentan. */
-const DE_CAMPO = { trim: 'trim', tipo: 'tipo', plan: 'plan', eje: 'eje', proy: 'proy', lib: 'lib', hrs: 'hrs', flex: 'flex', fin: 'fin' };
-const captura = l => { const v = l.filter(e => e.cat !== 'cancel'); return { total: v.length, campos: D.campos.map(c => ({ ...c, hay: v.filter(e => e[DE_CAMPO[c.k]] != null).length })) }; };
-
 function pintar() {
   const base = D.epicas.filter(e => (!s.l || e.l === s.l) && (!s.p || e.p === s.p));
   const anio = base.filter(e => e.fy === s.fy), vista = anio.filter(e => !s.q || e.q === s.q);
@@ -100,51 +130,46 @@ function pintar() {
   document.querySelectorAll('#moneda button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === s.cur));
 
   /* Portada */
-  const [cifra, unidad] = dinero(lib).split(' ');
+  const cuenta = c => vista.filter(e => e.cat === c).length, tarde = vista.filter(vencida).length;
   const max = Math.max(plan || 0, eje || 0, lib || 0, pl || 0);
-  const riel = (t, v, c) => `<div><span>${t}</span><span class="riel${v == null ? ' vacio' : ''}">${v == null ? '' : v ? `<i style="width:${100 * v / max}%;background:${c}"></i>` : ''}</span><b>${v == null ? 'Pendiente' : dinero(v, 1)}</b></div>`;
-  $('portada').innerHTML = `<div><h2>Valor de negocio liberado</h2>
-    <div class="cifra${lib == null ? ' vacia' : ''}">${lib == null ? 'Pendiente' : `${cifra}<small>${unidad}</small>`}</div>
-    <p>${lib == null ? 'Aparecerá cuando los PO capturen el <b>Valor liberado MXN</b> en sus épicas de Jira.'
-      : eje ? `<b>ROI ${(lib / eje).toFixed(1)}x</b> sobre ${dinero(eje)} ejercidos${plan ? `, el ${Math.round(100 * eje / plan)}% de lo planeado` : ''}.` : 'El ROI aparecerá cuando se capture la inversión ejercida.'}</p></div>
-    <div class="escala">${riel('Planeado', plan, 'var(--bandaS)')}${riel('Ejercido', eje, '#a9c3ff')}${riel('Liberado', lib, 'var(--menta)')}${riel('Por liberar', pl, '#5fa98d')}</div>`;
-
-  /* Aviso de captura */
-  const cap = captura(vista), sinCrear = D.campos.filter(c => !c.creado).length;
-  const listas = vista.filter(e => e.cat !== 'cancel' && e.plan != null && e.proy != null).length;
-  $('falta').hidden = !cap.total || (!sinCrear && listas === cap.total);
-  $('falta').innerHTML = `<div class="ancho"><span>${sinCrear ? `<b>Faltan ${sinCrear} de ${D.campos.length} campos por crear en Jira.</b> Mientras tanto, los montos dicen Pendiente.`
-    : `<b>${listas} de ${cap.total} épicas ya tienen inversión planeada y valor proyectado.</b> Los totales solo suman lo capturado.`}</span><button data-tab="4">Ver qué falta</button></div>`;
+  const riel = (t, v, c) => `<div><span>${t}</span><span class="riel">${v ? `<i style="width:${100 * v / max}%;background:${c}"></i>` : ''}</span><b>${dinero(v, 1)}</b></div>`;
+  const [cifra, unidad = ''] = dinero(lib).split(' ');
+  $('portada').innerHTML = `<div><h2>Valor de negocio liberado</h2><div class="cifra">${cifra}<small>${unidad}</small></div>
+      <p><b>ROI ${eje && lib != null ? (lib / eje).toFixed(1) + 'x' : 'N/D'}</b><br>Ejercido: ${dinero(eje)} de ${dinero(plan)} planeados${plan && eje != null ? ` (${Math.round(100 * eje / plan)}%)` : ''}</p></div>
+      <div class="escala">${riel('Planeado', plan, 'var(--bandaS)')}${riel('Ejercido', eje, '#a9c3ff')}${riel('Liberado', lib, 'var(--menta)')}${riel('Por liberar', pl, '#5fa98d')}</div>`;
 
   /* Trimestres */
+  const partido = x => { const [a, b = ''] = dinero(x, 1).split(' '); return `${gris(a)}<small>${b || '&nbsp;'}</small>`; };
+  const mes = hoy.toLocaleDateString('es-MX', { month: 'long' });
   $('trimestres').innerHTML = QS.map(([q, meses], i) => {
-    const l = anio.filter(e => e.q === q), m = momento(i), hechas = l.filter(e => e.cat === 'done').length, ok = l.filter(e => e.fin).length;
-    const [sello, c] = m < 0 ? [l.length && ok === l.length ? 'Cerrado y auditado' : 'Cerrado', 'pasado'] : m === 0 ? ['En curso', 'hoy']
-      : [q === 'Q3' ? 'Ventana Flex Capacity' : q === 'Q4' ? 'Cierre de año operativo' : 'Por iniciar', ''];
-    return `<button class="q" data-q="${q}" aria-pressed="${s.q === q}"><span class="t"><b>${q}</b><span>${meses}</span></span><span class="sello ${c}">${sello}</span>
-      <dl><div><dt>${m < 0 ? 'Inversión ejercida' : 'Inversión planeada'}</dt><dd>${plata(suma(l, m < 0 ? 'eje' : 'plan'), 1)}</dd></div>
-      <div><dt>${m > 0 ? 'Valor proyectado' : 'Valor liberado'}</dt><dd class="v">${plata(suma(l, m > 0 ? 'proy' : 'lib'), 1)}</dd></div></dl>
-      <span class="p"><span class="avance"><i style="width:${l.length ? 100 * hechas / l.length : 0}%"></i></span>${l.length ? `${hechas} de ${l.length} épicas terminadas` : 'Sin épicas registradas'}</span></button>`;
+    const l = anio.filter(e => e.q === q), m = momento(i), n = c => l.filter(e => e.cat === c).length, ok = l.length && l.every(e => e.fin);
+    const [sello, c] = m < 0 ? [ok ? 'Cerrado y auditado' : 'Cerrado', 'pasado'] : m === 0 ? ['En curso', 'hoy']
+      : [q === 'Q3' ? 'Ventana Flex Capacity' : q === 'Q4' ? 'Cierre de año operativo' : 'Por iniciar', 'futuro'];
+    const nota = m < 0 ? (ok ? 'Beneficios auditados con Finanzas' : 'Auditoría con Finanzas: N/D') : m === 0 ? 'Corte operativo a ' + mes
+      : q === 'Q3' ? 'Planeación y refuerzo de especialistas' : q === 'Q4' ? 'Captura total de ROI anual' : 'Planeación del trimestre';
+    const datos = [[m < 0 ? 'Inversión ejercida' : 'Inversión planeada', partido(suma(l, m < 0 ? 'eje' : 'plan'))], [m > 0 ? 'Valor proyectado' : 'Valor liberado', partido(suma(l, m > 0 ? 'proy' : 'lib'))]];
+    return `<button class="q ${c}" data-q="${q}" aria-pressed="${s.q === q}"><span class="t"><b>${q}</b><span>${meses}</span><em>${sello}</em></span>
+      <dl>${datos.map(([t, v], k) => `<div><dt>${t}</dt><dd${k ? ' class="v"' : ''}>${v}</dd></div>`).join('')}</dl>
+      <span class="p"><b>${nota}</b><span class="avance"><i style="width:${l.length ? 100 * n('done') / l.length : 0}%"></i></span>${l.length ? `${n('done')} de ${l.length} épicas terminadas` : 'Sin épicas registradas'}</span></button>`;
   }).join('');
   const sinQ = base.filter(e => e.fy == null).length;
   $('sinQ').textContent = sinQ ? `${sinQ} ${sinQ === 1 ? 'épica no tiene' : 'épicas no tienen'} trimestre ni fecha fin en Jira, así que no ${sinQ === 1 ? 'aparece' : 'aparecen'} en ningún año.` : '';
 
   /* Indicadores */
-  const hrs = suma(vista, 'hrs'), tarde = vista.filter(vencida).length;
   $('indicadores').innerHTML = [
-    ['Cumplimiento de metas', M.cumplimiento == null ? PEND : M.cumplimiento + '%', M.admitidos == null ? 'Dato anual, no viene de Jira' : num(M.admitidos) + ' admitidos YTD. Dato anual de todos los productos'],
-    ['Eficiencia operativa liberada', hrs == null ? PEND : num(hrs) + ' hrs', 'Automatización, FinOps y Autogestión'],
+    ['Cumplimiento de metas', M.cumplimiento != null ? M.cumplimiento + '%' : 'N/D', `${num(M.admitidos)} admitidos YTD, ${D.productos.length} productos`],
+    ['Eficiencia operativa liberada', suma(vista, 'hrs') == null ? 'N/D' : num(suma(vista, 'hrs')) + ' hrs', 'Automatización, FinOps y Autogestión'],
     ['Flex Capacity', plata(suma(vista, 'flex'), 1), 'Refuerzo de especialistas'],
-    ['Épicas en esta vista', num(vista.length), tarde ? `<span class="rojo">${tarde} ${tarde === 1 ? 'vencida' : 'vencidas'}</span>, ${vista.filter(e => e.cat === 'done').length} terminadas` : `${vista.filter(e => e.cat === 'done').length} terminadas, ninguna vencida`],
-  ].map(([t, v, n]) => `<div class="kpi"><b>${t}</b><strong>${v}</strong><small>${n}</small></div>`).join('');
+    ['Épicas en esta vista', num(vista.length), (tarde ? `<span class="rojo">${tarde} ${tarde === 1 ? 'vencida' : 'vencidas'}</span>, ` : '') + `${cuenta('done')} terminadas`],
+  ].map(([t, v, n]) => `<div class="kpi"><b>${t}</b><strong>${gris(v)}</strong><small>${n}</small></div>`).join('');
 
-  $('pestanas').innerHTML = ['Inversión y metas por Q', 'Épicas y valor entregado', 'Flex Capacity', 'Captura en Jira']
+  $('pestanas').innerHTML = ['Inversión y metas por Q', 'Épicas y valor entregado', 'Flex Capacity']
     .map((t, i) => `<button data-tab="${i + 1}" aria-pressed="${s.tab === i + 1}">${t}</button>`).join('');
-  $('contenido').innerHTML = [verTrimestres, verEpicas, verFlex, verCaptura][s.tab - 1](anio, vista);
+  $('contenido').innerHTML = [verTrimestres, verEpicas, verFlex][s.tab - 1](anio, vista);
   if (s.tab === 2) filas(vista);
 
-  $('pie').textContent = 'Actualizado: ' + new Date(D.act).toLocaleString('es-MX', { dateStyle: 'long', timeStyle: 'short' })
-    + (s.cur === 'USD' ? ` · Tipo de cambio: ${D.metas.tipo_cambio} pesos por dólar` : '')
+  $('pie').textContent = D.ejemplo ? 'Ejemplo con cifras inventadas, no son datos de Jira.' : 'Actualizado: ' + new Date(D.act).toLocaleString('es-MX', { dateStyle: 'long', timeStyle: 'short' })
+    + (s.cur === 'USD' ? ` · Tipo de cambio: ${D.metas.tipo_cambio ? D.metas.tipo_cambio + ' pesos por dólar' : 'N/D'}` : '')
     + (D.sinAcceso.length ? ` · Sin acceso en Jira a: ${D.sinAcceso.join(', ')}` : '');
 }
 
@@ -161,23 +186,17 @@ function verTrimestres(anio) {
 
 function verFlex(_, vista) {
   const l = vista.filter(e => e.flex > 0).sort((a, b) => b.flex - a.flex);
-  if (!l.length) return '<p class="gris">Todavía no hay Flex Capacity capturado en esta vista. Los PO lo llenan en el campo Flex Capacity MXN de cada épica.</p>';
+  if (!l.length) return `<div class="barras angosto">${barra('Flex Capacity en esta vista', suma(vista, 'flex'), 0, 'violet')}</div>`;
   return `<div class="barras angosto">${l.map(e => barra(esc(`${e.n} (${e.p}, ${e.q})`), e.flex, l[0].flex, 'violet')).join('')}</div>`;
 }
 
-function verCaptura(_, vista) {
-  const c = captura(vista);
-  return `<div class="captura"><p>Avance de captura de las ${c.total} épicas de esta vista. Usa los filtros para ver qué le falta a cada producto.</p>${c.campos.map(x => `<div class="campo"><b>${esc(x.n)}</b>
-    <span class="avance"><i style="width:${c.total ? 100 * x.hay / c.total : 0}%"></i></span><span>${x.creado ? `${x.hay} de ${c.total} épicas` : '<span class="pend">Falta crearlo en Jira</span>'}</span></div>`).join('')}</div>`;
-}
-
 const ESTADOS = [['', 'Todas', () => true], ['new', 'Por hacer', e => e.cat === 'new'], ['indeterminate', 'En curso', e => e.cat === 'indeterminate'],
-  ['done', 'Terminadas', e => e.cat === 'done'], ['late', 'Vencidas', vencida], ['sin', 'Sin montos', e => e.cat !== 'cancel' && e.plan == null]];
+  ['done', 'Terminadas', e => e.cat === 'done'], ['late', 'Vencidas', vencida]];
 
 function verEpicas(_, vista) {
-  return `<div class="estados">${ESTADOS.map(([k, t, f]) => `<button data-st="${k}" aria-pressed="${s.st === k}">${t}<span>${vista.filter(f).length}</span></button>`).join('')}
+  return `<div class="estados">${ESTADOS.map(([k, t, f]) => `<button data-st="${k}" aria-pressed="${s.st === k}">${k ? `<i class="punto ${k}"></i>` : ''}${t}<span>${vista.filter(f).length}</span></button>`).join('')}
     <input id="buscar" type="search" placeholder="Buscar épica o clave" aria-label="Buscar épica o clave" value="${esc(s.txt)}"></div>
-    <div class="tabla"><table><thead><tr><th>Épica</th><th>Producto</th><th>Q</th><th>Estado</th><th>Tipo</th><th class="n">Planeado</th><th class="n">Ejercido</th><th class="n">Liberado</th><th class="n">Horas</th></tr></thead><tbody id="filas"></tbody></table></div>
+    <div class="tabla"><table><thead><tr><th>Épica</th><th>Producto</th><th>Estado</th><th>Tipo</th><th class="n">Planeado</th><th class="n">Ejercido</th><th class="n">Liberado</th><th class="n">Horas</th></tr></thead><tbody id="filas"></tbody></table></div>
     <p id="vacio" class="gris" hidden style="padding:20px 0">No hay épicas con estos filtros.</p><button id="mas" class="mas">Ver más</button>`;
 }
 
@@ -185,21 +204,30 @@ function filas(vista) {
   const t = s.txt.trim().toLowerCase(), f = ESTADOS.find(x => x[0] === s.st)[2];
   const l = vista.filter(e => f(e) && (!t || (e.k + ' ' + e.n).toLowerCase().includes(t)))
     .sort((a, b) => (a.q || '').localeCompare(b.q || '') || a.k.localeCompare(b.k, 'es', { numeric: true }));
-  const v = x => plata(x);
-  $('filas').innerHTML = l.slice(0, s.ver).map(e => `<tr><th scope="row"><a href="${esc(D.jira)}/browse/${encodeURIComponent(e.k)}" target="_blank" rel="noopener noreferrer">${esc(e.n)}</a><small>${esc(e.k)}</small></th>
-    <td>${esc(e.p)}</td><td>${e.q || ''}</td><td><span class="st ${vencida(e) ? 'rojo' : { done: 'verde', indeterminate: 'azul' }[e.cat] || 'gris'}">${esc(e.st)}${vencida(e) ? ', vencida' : ''}</span></td><td>${e.tipo ? esc(e.tipo) : PEND}</td>
-    <td class="n">${v(e.plan)}</td><td class="n">${v(e.eje)}</td><td class="n">${v(e.lib)}</td><td class="n">${e.hrs == null ? PEND : num(e.hrs)}</td></tr>`).join('');
+  const td = (t, v) => `<td class="n m" data-l="${t}">${v}</td>`;
+  let q = null;
+  $('filas').innerHTML = l.slice(0, s.ver).map(e => {
+    let grupo = '';
+    if (e.q !== q) {
+      q = e.q;
+      const g = l.filter(x => x.q === q), sub = (t, k, c = '') => `<td class="n${c}" data-l="${t}">${plata(suma(g, k), 1)}</td>`;
+      grupo = `<tr class="grupo"><th scope="rowgroup">${q}, ${(QS.find(x => x[0] === q) || [])[1]}</th><td class="x">${g.length} ${g.length === 1 ? 'épica' : 'épicas'}</td><td class="x"></td><td class="x"></td>${sub('Planeado', 'plan')}${sub('Ejercido', 'eje', ' o')}${sub('Liberado', 'lib')}<td class="n x">${gris(num(suma(g, 'hrs')))}</td></tr>`;
+    }
+    return grupo + `<tr><th scope="row">${D.ejemplo ? esc(e.n) : `<a href="${esc(D.jira)}/browse/${encodeURIComponent(e.k)}" target="_blank" rel="noopener noreferrer">${esc(e.n)}</a>`}<small>${esc(e.k)}</small></th>
+      <td class="d p2">${esc(e.p)}</td><td class="e"><span class="st ${vencida(e) ? 'rojo' : { done: 'verde', indeterminate: 'azul', new: 'ambar' }[e.cat] || 'gris'}">${vencida(e) ? 'Vencida' : esc(e.st)}</span></td>
+      <td class="d tp">${gris(esc(e.tipo || 'N/D'))}</td>${td('Planeado', plata(e.plan))}${td('Ejercido', plata(e.eje))}${td('Liberado', plata(e.lib))}${td('Horas', gris(num(e.hrs)))}</tr>`;
+  }).join('');
   $('vacio').hidden = l.length > 0;
   $('mas').hidden = l.length <= s.ver;
 }
 
 /* ---------- Clics ---------- */
 const cambiar = o => { Object.assign(s, o); pintar(); };
-$('anio').addEventListener('change', e => cambiar({ fy: +e.target.value, q: '', ver: 25 }));
-$('periodo').addEventListener('change', e => cambiar({ q: e.target.value, ver: 25 }));
-$('linea').addEventListener('change', e => cambiar({ l: e.target.value, p: '', ver: 25 }));
-$('producto').addEventListener('change', e => cambiar({ p: e.target.value, ver: 25 }));
-$('limpiar').addEventListener('click', () => { cambiar({ fy: FY, q: '', l: '', p: '', ver: 25 }); $('anio').focus(); });
+$('anio').addEventListener('change', e => cambiar({ fy: +e.target.value, q: '', ver: POR }));
+$('periodo').addEventListener('change', e => cambiar({ q: e.target.value, ver: POR }));
+$('linea').addEventListener('change', e => cambiar({ l: e.target.value, p: '', ver: POR }));
+$('producto').addEventListener('change', e => cambiar({ p: e.target.value, ver: POR }));
+$('limpiar').addEventListener('click', () => { cambiar({ fy: FY, q: '', l: '', p: '', ver: POR }); $('anio').focus(); });
 $('guiaBoton').addEventListener('click', () => cambiar({ guia: !s.guia }));
 $('modo').addEventListener('click', () => document.documentElement.classList.toggle('oscuro'));
 $('guionBoton').addEventListener('click', e => {
@@ -213,12 +241,13 @@ $('tablero').addEventListener('click', ev => {
   if (!b) return;
   const d = b.dataset;
   let sel;
-  if (d.q) { sel = `[data-q="${d.q}"]`; cambiar({ q: s.q === d.q ? '' : d.q, ver: 25 }); }
+  if (d.q) { sel = `[data-q="${d.q}"]`; cambiar({ q: s.q === d.q ? '' : d.q, ver: POR }); }
+  else if (d.v) { usar(d.v); $('vista').querySelector(`[data-v="${d.v}"]`).focus({ preventScroll: true }); }
   else if (d.m) cambiar({ cur: d.m });
-  else if (d.tab) { sel = `.pestanas [data-tab="${d.tab}"]`; const lejos = b.closest('.falta'); cambiar({ tab: +d.tab }); if (lejos) $('pestanas').scrollIntoView(); }
-  else if (d.st != null) { sel = `[data-st="${d.st}"]`; cambiar({ st: d.st, ver: 25 }); }
-  else if (b.id === 'mas') { s.ver += 25; refrescar(); }
+  else if (d.tab) { sel = `.pestanas [data-tab="${d.tab}"]`; cambiar({ tab: +d.tab }); }
+  else if (d.st != null) { sel = `[data-st="${d.st}"]`; cambiar({ st: d.st, ver: POR }); }
+  else if (b.id === 'mas') { s.ver += POR; refrescar(); }
   if (sel) document.querySelector(sel)?.focus({ preventScroll: true });
 });
 const refrescar = () => filas(D.epicas.filter(e => (!s.l || e.l === s.l) && (!s.p || e.p === s.p) && e.fy === s.fy && (!s.q || e.q === s.q)));
-$('tablero').addEventListener('input', ev => { if (ev.target.id === 'buscar') { s.txt = ev.target.value; s.ver = 25; refrescar(); } });
+$('tablero').addEventListener('input', ev => { if (ev.target.id === 'buscar') { s.txt = ev.target.value; s.ver = POR; refrescar(); } });

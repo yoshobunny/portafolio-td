@@ -1,8 +1,3 @@
-"""Lee las épicas de Jira, cifra los datos y arma la página en la carpeta "sitio".
-
-Los datos nunca se guardan sin cifrar y nunca se imprimen en el registro,
-porque en un repositorio público cualquiera puede leer ese registro.
-"""
 import base64
 import json
 import os
